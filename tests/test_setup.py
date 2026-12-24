@@ -111,6 +111,7 @@ class AgentInstallTests(unittest.TestCase):
                             patch.object(setup.Setup, 'claude') as claude, \
                             patch.object(setup.Setup, 'stow'), \
                             patch.object(setup.Setup, 'configs'), \
+                            patch.object(setup, 'nvim_version', return_value=(0, 12)), \
                             patch.object(setup, 'fetch') as fetch:
                         setup.Setup(args).main()
                         codex_calls = [call for call in release.call_args_list if call.args[0] == 'codex']
@@ -139,6 +140,70 @@ class AgentInstallTests(unittest.TestCase):
                         fetch.assert_not_called()
                         if dry_run:
                             self.assertEqual(list(Path(temp).iterdir()), [])
+
+    def run_main(self, version, update=False, configs_only=False, skip_plugins=True):
+        args = SimpleNamespace(update=update, configs_only=configs_only,
+                               dry_run=False, skip_plugins=skip_plugins)
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(Path, 'home', return_value=Path(temp)), \
+                patch.object(setup.platform, 'system', return_value='Linux'), \
+                patch.object(setup.platform, 'machine', return_value='x86_64'), \
+                patch.object(setup.shutil, 'which', side_effect=lambda c: f'/usr/bin/{c}'), \
+                patch.dict(os.environ), \
+                patch.object(setup, 'nvim_version', return_value=version), \
+                patch.object(setup, 'nvim_lua') as nvim_lua, \
+                patch.object(setup.Setup, 'release') as release, \
+                patch.object(setup.Setup, 'claude'), \
+                patch.object(setup.Setup, 'stow'), \
+                patch.object(setup.Setup, 'configs'):
+            setup.Setup(args).main()
+            return [c for c in release.call_args_list if c.args[0] == 'nvim'], nvim_lua
+
+    def test_nvim_installed_only_when_missing_or_too_old(self):
+        for version, expected in ((None, 1), ((0, 7), 1), ((0, 11), 1), ((0, 12), 0), ((1, 0), 0)):
+            with self.subTest(version=version):
+                calls, _ = self.run_main(version)
+                self.assertEqual(len(calls), expected)
+        calls, _ = self.run_main((0, 13), update=True)
+        self.assertEqual(len(calls), 1)
+
+    def test_plugins_require_supported_nvim(self):
+        with self.assertRaisesRegex(RuntimeError, r'Neovim 0\.12\+ is required.*found: 0\.7'):
+            self.run_main((0, 7), configs_only=True, skip_plugins=False)
+        _, nvim_lua = self.run_main((0, 12), configs_only=True, skip_plugins=False)
+        self.assertEqual(nvim_lua.call_count, 2)
+        self.assertIn('Lazy! restore', nvim_lua.call_args_list[0].args[0])
+        self.assertIn("require('nvim-treesitter').install", nvim_lua.call_args_list[1].args[0])
+
+    def test_nvim_version_parsing(self):
+        outputs = (('NVIM v0.7.2\nBuild type: Release\n', (0, 7)),
+                   ('NVIM v0.13.0\n', (0, 13)),
+                   ('NVIM v0.12.0-dev-123+gabc\n', (0, 12)),
+                   ('garbage', None))
+        for output, expected in outputs:
+            with self.subTest(output=output), \
+                    patch.object(setup.shutil, 'which', return_value='/usr/bin/nvim'), \
+                    patch.object(setup.subprocess, 'run',
+                                 return_value=subprocess.CompletedProcess([], 0, stdout=output)):
+                self.assertEqual(setup.nvim_version(), expected)
+        with patch.object(setup.shutil, 'which', return_value=None):
+            self.assertIsNone(setup.nvim_version())
+
+    @unittest.skipUnless(shutil.which('nvim'), 'Neovim required')
+    def test_nvim_lua_failures_exit_nonzero(self):
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.dict(os.environ, {'XDG_CONFIG_HOME': temp, 'XDG_DATA_HOME': temp,
+                                        'XDG_STATE_HOME': temp, 'XDG_CACHE_HOME': temp}):
+            setup.nvim_lua('local x = 1')
+            with self.assertRaises(subprocess.CalledProcessError):
+                setup.nvim_lua('error("boom")')
+            with self.assertRaises(subprocess.CalledProcessError):
+                setup.nvim_lua('assert(false, "not installed")')
+            nvim = Path(temp) / 'nvim'
+            nvim.mkdir(exist_ok=True)
+            (nvim / 'init.lua').write_text('error("broken config")')
+            with self.assertRaises(subprocess.CalledProcessError):
+                setup.nvim_lua('local x = 1')
 
     def test_claude_installer_and_verification(self):
         with tempfile.TemporaryDirectory() as temp, \

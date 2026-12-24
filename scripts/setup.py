@@ -16,10 +16,42 @@ import urllib.request
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGES = ('vim', 'zellij', 'codex', 'yazi', 'lazygit', 'shell')
+# The pinned nvim-treesitter main branch requires Neovim 0.12 or later.
+NVIM_MIN = (0, 12)
+TREESITTER_PARSERS = ('ocaml', 'ocaml_interface', 'python', 'rust', 'javascript', 'html', 'css')
 
 
 def run(*args, cwd=None):
     subprocess.run([str(a) for a in args], cwd=cwd, check=True)
+
+
+def nvim_version():
+    """Return the (major, minor) version of the nvim on PATH, or None."""
+    nvim = shutil.which('nvim')
+    if not nvim:
+        return None
+    try:
+        output = subprocess.run([nvim, '--version'], capture_output=True, text=True,
+                                timeout=30, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.match(r'NVIM v(\d+)\.(\d+)', output)
+    return (int(match[1]), int(match[2])) if match else None
+
+
+def nvim_lua(code):
+    """Run Lua in headless Neovim, exiting non-zero on startup or command errors.
+
+    Headless Neovim exits 0 even when init.lua or a +command fails, so failures
+    are detected through v:errmsg and pcall and reported with :cquit.
+    """
+    script = (
+        'local function fail(message) io.stderr:write(tostring(message), "\\n") vim.cmd("cquit 1") end '
+        'if vim.v.errmsg ~= "" then fail("Neovim startup failed: " .. vim.v.errmsg) end '
+        f'local ok, err = pcall(function() {code} end) '
+        'if not ok then fail(err) end'
+    )
+    run('nvim', '--headless', f'+lua {script}', '+qa')
 
 
 def fetch(url, output=None):
@@ -192,7 +224,11 @@ class Setup:
         os.environ['PATH'] = str(self.bin) + os.pathsep + os.environ.get('PATH', '')
         if not self.args.configs_only:
             # Install preserves existing tools. Update resolves current stable releases.
-            if self.args.update or not shutil.which('nvim'):
+            current = nvim_version()
+            if self.args.update or current is None or current < NVIM_MIN:
+                if current is not None and current < NVIM_MIN:
+                    print(f'Found Neovim {current[0]}.{current[1]} on PATH; installing a newer stable release '
+                          f'(requires {NVIM_MIN[0]}.{NVIM_MIN[1]}+).')
                 nvarch = 'arm64' if arch == 'aarch64' else arch
                 self.release('nvim', 'neovim/neovim', f'nvim-linux-{nvarch}.tar.gz', {'nvim': 'bin/nvim'})
             if self.args.update or not all(shutil.which(x) for x in ('yazi', 'ya')):
@@ -253,10 +289,19 @@ class Setup:
                     with rc.open('a') as stream:
                         stream.write(f'\n{marker}\n[ ! -r "$HOME/.config/shell/editor-aliases.sh" ] || . "$HOME/.config/shell/editor-aliases.sh"\n')
         if not self.args.skip_plugins:
-            run('nvim', '--headless', '+Lazy! restore', '+qa')
-            run('nvim', '--headless',
-                "+lua require('nvim-treesitter').install({'ocaml', 'ocaml_interface', 'python', 'rust', 'javascript', 'html', 'css'}):wait(300000)",
-                '+qa')
+            current = nvim_version()
+            if current is None or current < NVIM_MIN:
+                found = 'not found' if current is None else f'{current[0]}.{current[1]}'
+                raise RuntimeError(f'Neovim {NVIM_MIN[0]}.{NVIM_MIN[1]}+ is required to restore plugins '
+                                   f'(found: {found}); run install.sh without --configs-only')
+            nvim_lua('vim.cmd("Lazy! restore") '
+                     'local missing = {} '
+                     'for _, plugin in ipairs(require("lazy").plugins()) do '
+                     'if not plugin._.installed then missing[#missing + 1] = plugin.name end end '
+                     'assert(#missing == 0, "Plugins failed to restore: " .. table.concat(missing, ", "))')
+            parsers = ', '.join(f"'{name}'" for name in TREESITTER_PARSERS)
+            nvim_lua(f"assert(require('nvim-treesitter').install({{{parsers}}}):wait(300000), "
+                     "'Tree-sitter parser installation failed')")
         print('Setup complete. Open a new shell, or run: export PATH="$HOME/.local/bin:$PATH"')
         if self.backups.exists():
             print(f'Backups: {self.backups}')

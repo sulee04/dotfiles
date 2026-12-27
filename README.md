@@ -50,7 +50,7 @@ Plugins remain pinned to the lockfile. To deliberately upgrade plugins, run `:La
 | `zellij` | `.config/zellij/config.kdl` |
 | `codex` | `.codex/config.toml` |
 | `lazygit` | `.config/lazygit/config.yml` |
-| `shell` | `.config/shell/gh-completion.bash`, `.config/shell/gh-completion.zsh` |
+| `shell` | `.config/shell/gh-completion.{bash,zsh}`, `.config/shell/zellij-completion.{bash,zsh}`, `.config/shell/editor-aliases.sh` |
 
 Yazi's package uses relative links to the integration files in the Neovim package, keeping one source that survives cloning.
 
@@ -90,9 +90,9 @@ release by `update.sh`, on Linux x86-64 and ARM64. After setup, run
 `gh auth login` to connect your GitHub account. Authentication stays on each
 machine and is not included in dotfiles.
 
-`gh` Tab completion is enabled for Bash and for an existing Zsh startup file.
-Open a new shell, or run `source ~/.config/shell/gh-completion.bash` in Bash
-to enable it immediately. Completions are loaded from the installed `gh` and
+`gh` and `zellij` Tab completions (including dynamic Zellij session-name completion) are enabled for Bash and for an existing Zsh startup file.
+Open a new shell, or source `~/.config/shell/gh-completion.bash` and `~/.config/shell/zellij-completion.bash` in Bash
+to enable them immediately. Completions are loaded from the installed binaries and
 stay current after updates. Bash requires the `bash-completion` package,
 installed automatically through apt on Debian/Ubuntu when missing.
 

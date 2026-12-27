@@ -216,7 +216,7 @@ class Setup:
             print('Would install stable Neovim, Yazi + ya, Zellij, Lazygit, GitHub CLI (gh), ripgrep (rg), Codex, Claude Code, Tree-sitter CLI, GNU Stow (unless --configs-only).')
             print('Would install Ruff for Python formatting (unless --configs-only).')
             print('Would back up config conflicts, Stow: ' + ', '.join(PACKAGES))
-            print('Would enable gh completion in Bash and existing Zsh startup files.')
+            print('Would enable gh and zellij completions in Bash and existing Zsh startup files.')
             print('Would enable nvim-server and yazi-nvim shell aliases.')
             print('Would restore locked Neovim plugins' if not self.args.skip_plugins else 'Plugin restore skipped')
             return
@@ -279,6 +279,15 @@ class Setup:
                         shutil.copy2(rc, backup)
                     with rc.open('a') as stream:
                         stream.write(f'\n{marker}\n[ ! -r "$HOME/.config/shell/gh-completion.{shell}" ] || . "$HOME/.config/shell/gh-completion.{shell}"\n')
+                marker = '# Dotfiles: zellij completion'
+                content = rc.read_text() if rc.exists() else ''
+                if marker not in content:
+                    backup = self.backups / rc.relative_to(self.home)
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    if rc.exists() and not backup.exists():
+                        shutil.copy2(rc, backup)
+                    with rc.open('a') as stream:
+                        stream.write(f'\n{marker}\n[ ! -r "$HOME/.config/shell/zellij-completion.{shell}" ] || . "$HOME/.config/shell/zellij-completion.{shell}"\n')
                 marker = '# Dotfiles: shared Neovim/Yazi aliases'
                 content = rc.read_text() if rc.exists() else ''
                 if marker not in content:

@@ -1,4 +1,9 @@
 [[mgr.prepend_keymap]]
-on = ["g", "i"]
+on = "i"
 run = 'shell "\"$HOME/.local/bin/yazi-lazygit\"" --block'
-desc = "Open Lazygit here; quit to return to Yazi"
+desc = "Lazygit"
+
+[[mgr.prepend_keymap]]
+on = "!"
+run = 'shell "$SHELL" --block'
+desc = "Shell"

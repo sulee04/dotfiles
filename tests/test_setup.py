@@ -128,6 +128,20 @@ class ConfigTests(unittest.TestCase):
         self.assertIn('[projects."/tmp/demo"]', merged)
         self.assertFalse((self.home / 'config.toml').exists())
         self.assertFalse((self.home / 'THEME.md').exists())
+        self.assertFalse((self.home / 'README.md').exists())
+
+    def test_stale_package_doc_symlinks_are_removed(self):
+        readme = self.home / 'README.md'
+        theme = self.home / 'THEME.md'
+        readme.symlink_to(self.repo / 'yazi/README.md')
+        theme.symlink_to(self.repo / 'codex/THEME.md')
+        self.instance.configs()
+        self.assertFalse(readme.exists() or readme.is_symlink())
+        self.assertFalse(theme.exists() or theme.is_symlink())
+        # Regular user files with the same name are left untouched.
+        readme.write_text('personal notes')
+        self.instance.configs()
+        self.assertEqual(readme.read_text(), 'personal notes')
 
     def test_external_parent_symlink_is_untouched(self):
         other = Path(self.temp.name) / 'external'

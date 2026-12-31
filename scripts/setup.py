@@ -16,7 +16,10 @@ import urllib.request
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGES = ('vim', 'zellij', 'codex', 'yazi', 'lazygit', 'shell')
-CODEX_NON_STOW = frozenset({'config.toml', 'THEME.md'})
+NON_STOW = {
+    'codex': frozenset({'config.toml', 'THEME.md'}),
+    'yazi': frozenset({'README.md'}),
+}
 # The pinned nvim-treesitter main branch requires Neovim 0.12 or later.
 NVIM_MIN = (0, 12)
 TREESITTER_PARSERS = ('ocaml', 'ocaml_interface', 'python', 'rust', 'javascript', 'html', 'css')
@@ -257,7 +260,11 @@ class Setup:
                 for source in list(root.rglob('*')):
                     if '.git' in source.relative_to(root).parts or source.name == '.stow-local-ignore':
                         continue
-                    if package == 'codex' and source.relative_to(root).as_posix() in CODEX_NON_STOW:
+                    rel = source.relative_to(root).as_posix()
+                    if rel in NON_STOW.get(package, ()):
+                        stale = self.home / rel
+                        if stale.is_symlink() and stale.resolve() == source.resolve():
+                            stale.unlink()
                         continue
                     if source.is_dir() and not source.is_symlink():
                         continue

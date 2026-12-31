@@ -101,7 +101,7 @@ class AgentInstallTests(unittest.TestCase):
                     args = SimpleNamespace(update=update, configs_only=configs_only,
                                            dry_run=dry_run, skip_plugins=True)
                     def which(command):
-                        return None if missing and command in ('codex', 'claude', 'tree-sitter') else f'/usr/bin/{command}'
+                        return None if missing and command in ('codex', 'claude', 'tree-sitter', 'basedpyright-langserver', 'uv') else f'/usr/bin/{command}'
                     with patch.object(Path, 'home', return_value=Path(temp)), \
                             patch.object(setup.platform, 'system', return_value='Linux'), \
                             patch.object(setup.platform, 'machine', return_value=arch), \
@@ -112,6 +112,7 @@ class AgentInstallTests(unittest.TestCase):
                             patch.object(setup.Setup, 'stow'), \
                             patch.object(setup.Setup, 'configs'), \
                             patch.object(setup, 'nvim_version', return_value=(0, 12)), \
+                            patch.object(setup, 'run') as run, \
                             patch.object(setup, 'fetch') as fetch:
                         setup.Setup(args).main()
                         codex_calls = [call for call in release.call_args_list if call.args[0] == 'codex']
@@ -123,6 +124,14 @@ class AgentInstallTests(unittest.TestCase):
                         self.assertEqual(len(tree_sitter_calls), int(install))
                         self.assertEqual(len(ripgrep_calls), int(not configs_only and not dry_run))
                         self.assertEqual(claude.call_count, int(install))
+                        basedpyright_calls = [call for call in run.call_args_list
+                                              if call.args[:3] == ('uv', 'tool', 'install')]
+                        self.assertEqual(len(basedpyright_calls), int(install))
+                        if install:
+                            expected = ('uv', 'tool', 'install', '--upgrade', 'basedpyright') if update else ('uv', 'tool', 'install', 'basedpyright')
+                            self.assertEqual(basedpyright_calls[0].args, expected)
+                        uv_calls = [call for call in release.call_args_list if call.args[0] == 'uv']
+                        self.assertEqual(len(uv_calls), int(missing and install))
                         if install:
                             target = f'codex-{arch}-unknown-linux-musl'
                             self.assertEqual(codex_calls[0].args,
@@ -131,7 +140,7 @@ class AgentInstallTests(unittest.TestCase):
                             self.assertEqual(tree_sitter_calls[0].args,
                                              ('tree-sitter', 'tree-sitter/tree-sitter',
                                               f'tree-sitter-cli-linux-{tsarch}.zip',
-                                              {'tree-sitter': 'tree-sitter'}))
+                                             {'tree-sitter': 'tree-sitter'}))
                         if ripgrep_calls:
                             self.assertEqual(ripgrep_calls[0].args,
                                              ('ripgrep', 'BurntSushi/ripgrep',

@@ -16,8 +16,10 @@ Requires Python 3.9+, Git, Perl, make, tar, unzip, curl, bash-completion, and CA
 
 Missing tools are downloaded from official stable releases into `~/.local/opt/dotfiles` and linked from `~/.local/bin`. Stow is built from its official source release. Existing installed tools are retained by `install.sh`, except Neovim older than 0.12 (required by the pinned nvim-treesitter), which gets a newer release in `~/.local/bin` while the system copy is left in place. Setup stops with an error if Neovim fails to restore plugins or install parsers. GitHub asset SHA-256 digests are verified when provided; downloads use HTTPS. Internet access is needed for downloads and plugin restoration.
 
-Ruff is installed and updated through the same release workflow for Python
-formatting in Neovim (`Space c f`). Formatting is manual; Ruff linting is disabled.
+Ruff is installed for Python formatting in Neovim (`Space c f`). BasedPyright is
+installed once per user with `uv tool install basedpyright`, so projects do not
+need their own language-server installation. The installer adds uv when needed;
+`update.sh` upgrades BasedPyright. Formatting is manual; Ruff linting is disabled.
 
 Conflicting config files, directories, and symlinks are backed up under `~/.local/share/dotfiles-backups/<timestamp>/`. Unrelated config files stay in place. A config parent directory linking outside this repository must be relocated before setup. Repeating setup is safe. Bash and an existing Zsh configuration gain `~/.local/bin` on PATH, with backups before editing.
 

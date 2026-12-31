@@ -214,7 +214,7 @@ class Setup:
         if self.args.dry_run:
             print(f'Repository: {REPO}\nTarget: {self.home}\nArchitecture: {arch}')
             print('Would install stable Neovim, Yazi + ya, Zellij, Lazygit, GitHub CLI (gh), ripgrep (rg), Codex, Claude Code, Tree-sitter CLI, GNU Stow (unless --configs-only).')
-            print('Would install Ruff for Python formatting (unless --configs-only).')
+            print('Would install Ruff and BasedPyright for Python support (unless --configs-only).')
             print('Would back up config conflicts, Stow: ' + ', '.join(PACKAGES))
             print('Would enable gh and zellij completions in Bash and existing Zsh startup files.')
             print('Would enable nvim-server and yazi-nvim shell aliases.')
@@ -246,6 +246,14 @@ class Setup:
                              f'ripgrep-{{version}}-{arch}-unknown-linux-musl.tar.gz', {'rg': 'rg'})
             if self.args.update or not shutil.which('ruff'):
                 self.release('ruff', 'astral-sh/ruff', f'ruff-{arch}-unknown-linux-musl.tar.gz', {'ruff': 'ruff'})
+            if self.args.update or not shutil.which('basedpyright-langserver'):
+                if not shutil.which('uv'):
+                    target = f'uv-{arch}-unknown-linux-musl'
+                    self.release('uv', 'astral-sh/uv', f'{target}.tar.gz', {'uv': 'uv'})
+                command = ['uv', 'tool', 'install']
+                if self.args.update:
+                    command.append('--upgrade')
+                run(*command, 'basedpyright')
             if self.args.update or not shutil.which('tree-sitter'):
                 tsarch = 'arm64' if arch == 'aarch64' else 'x64'
                 self.release('tree-sitter', 'tree-sitter/tree-sitter',

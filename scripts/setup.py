@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import pwd
 import re
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ import tempfile
 import urllib.request
 
 REPO = Path(__file__).resolve().parents[1]
-PACKAGES = ('vim', 'zellij', 'codex', 'yazi', 'lazygit', 'shell')
+PACKAGES = ('vim', 'zellij', 'codex', 'yazi', 'lazygit', 'shell', 'zsh')
 NON_STOW = {
     'codex': frozenset({'config.toml', 'THEME.md'}),
     'yazi': frozenset({'README.md'}),
@@ -318,6 +319,61 @@ class Setup:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(merged)
 
+    def bashrc(self):
+        """Append missing dotfiles blocks to ~/.bashrc. Zsh uses the tracked zsh/.zshrc."""
+        rc = self.home / '.bashrc'
+        original = content = rc.read_text() if rc.exists() else ''
+        marker = '# Dotfiles: user-local tools'
+        if marker not in content and '"$HOME/.local/bin:$PATH"' not in content:
+            content += f'\n{marker}\nexport PATH="$HOME/.local/bin:$PATH"\n'
+        for marker, name in (('# Dotfiles: gh completion', 'gh-completion.bash'),
+                             ('# Dotfiles: zellij completion', 'zellij-completion.bash'),
+                             ('# Dotfiles: shared Neovim/Yazi aliases', 'editor-aliases.sh')):
+            if marker not in content:
+                script = f'"$HOME/.config/shell/{name}"'
+                content += f'\n{marker}\n[ ! -r {script} ] || . {script}\n'
+        if content == original:
+            return
+        if rc.exists():
+            backup = self.backups / rc.relative_to(self.home)
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(rc, backup)
+        with rc.open('a') as stream:
+            stream.write(content[len(original):])
+
+    def zsh(self):
+        """Install Oh My Zsh and Powerlevel10k, then make Zsh the login shell."""
+        omz = self.home / '.oh-my-zsh'
+        theme = omz / 'custom/themes/powerlevel10k'
+        if not (omz / 'oh-my-zsh.sh').exists():
+            with tempfile.TemporaryDirectory(prefix='dotfiles-omz-') as temp:
+                installer = Path(temp) / 'install.sh'
+                fetch('https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh', installer)
+                # --keep-zshrc: ~/.zshrc is already the Stow link to this repository.
+                run('env', '-u', 'ZDOTDIR', f'ZSH={omz}', 'sh', installer, '--unattended', '--keep-zshrc')
+        elif self.args.update:
+            run('git', '-C', omz, 'pull', '--ff-only')
+        if not theme.exists():
+            run('git', 'clone', '--depth=1', 'https://github.com/romkatv/powerlevel10k.git', theme)
+        elif self.args.update:
+            run('git', '-C', theme, 'pull', '--ff-only')
+        if not self.args.update:
+            self.login_shell()
+
+    def login_shell(self):
+        user = pwd.getpwuid(os.getuid())
+        if Path(user.pw_shell).name == 'zsh':
+            return
+        command = ('chsh', '-s', shutil.which('zsh') or '/bin/zsh')
+        if sys.stdin.isatty():
+            print('Changing your login shell to Zsh (may ask for your password).', flush=True)
+            try:
+                run(*command)
+                return
+            except (OSError, subprocess.CalledProcessError):
+                pass
+        print(f'Login shell is still {user.pw_shell}. To change it, run: {" ".join(command)}', flush=True)
+
     def main(self):
         if platform.system() != 'Linux':
             raise RuntimeError('This installer supports Linux; see README for prerequisites')
@@ -330,7 +386,8 @@ class Setup:
             print('Would install Ruff and BasedPyright for Python support (unless --configs-only).')
             print('Would back up config conflicts, Stow: ' + ', '.join(PACKAGES))
             print('Would merge shared Codex settings into ~/.codex/config.toml while preserving local state.')
-            print('Would enable gh and zellij completions in Bash and existing Zsh startup files.')
+            print('Would enable gh and zellij completions in Bash and Zsh.')
+            print('Would install Oh My Zsh and Powerlevel10k, and make Zsh the login shell (unless --configs-only).')
             print('Would enable nvim-server and yazi-nvim shell aliases.')
             print('Would restore locked Neovim plugins' if not self.args.skip_plugins else 'Plugin restore skipped')
             return
@@ -380,45 +437,9 @@ class Setup:
             if self.args.update or not shutil.which('stow'):
                 self.stow()
         self.configs()
-        for rc in (self.home / '.bashrc', self.home / '.zshrc'):
-            if rc.name == '.bashrc' or rc.exists():
-                line = '\n# Dotfiles: user-local tools\nexport PATH="$HOME/.local/bin:$PATH"\n'
-                content = rc.read_text() if rc.exists() else ''
-                if '# Dotfiles: user-local tools' not in content and '"$HOME/.local/bin:$PATH"' not in content:
-                    backup = self.backups / rc.relative_to(self.home)
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    if rc.exists():
-                        shutil.copy2(rc, backup)
-                    with rc.open('a') as stream:
-                        stream.write(line)
-                shell = 'bash' if rc.name == '.bashrc' else 'zsh'
-                marker = '# Dotfiles: gh completion'
-                content = rc.read_text() if rc.exists() else ''
-                if marker not in content:
-                    backup = self.backups / rc.relative_to(self.home)
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    if rc.exists() and not backup.exists():
-                        shutil.copy2(rc, backup)
-                    with rc.open('a') as stream:
-                        stream.write(f'\n{marker}\n[ ! -r "$HOME/.config/shell/gh-completion.{shell}" ] || . "$HOME/.config/shell/gh-completion.{shell}"\n')
-                marker = '# Dotfiles: zellij completion'
-                content = rc.read_text() if rc.exists() else ''
-                if marker not in content:
-                    backup = self.backups / rc.relative_to(self.home)
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    if rc.exists() and not backup.exists():
-                        shutil.copy2(rc, backup)
-                    with rc.open('a') as stream:
-                        stream.write(f'\n{marker}\n[ ! -r "$HOME/.config/shell/zellij-completion.{shell}" ] || . "$HOME/.config/shell/zellij-completion.{shell}"\n')
-                marker = '# Dotfiles: shared Neovim/Yazi aliases'
-                content = rc.read_text() if rc.exists() else ''
-                if marker not in content:
-                    backup = self.backups / rc.relative_to(self.home)
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    if rc.exists() and not backup.exists():
-                        shutil.copy2(rc, backup)
-                    with rc.open('a') as stream:
-                        stream.write(f'\n{marker}\n[ ! -r "$HOME/.config/shell/editor-aliases.sh" ] || . "$HOME/.config/shell/editor-aliases.sh"\n')
+        self.bashrc()
+        if not self.args.configs_only:
+            self.zsh()
         if not self.args.skip_plugins:
             current = nvim_version()
             if current is None or current < NVIM_MIN:

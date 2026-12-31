@@ -143,6 +143,27 @@ class ConfigTests(unittest.TestCase):
         self.instance.configs()
         self.assertEqual(readme.read_text(), 'personal notes')
 
+    def test_zshrc_is_linked_and_existing_one_backed_up(self):
+        zshrc = self.home / '.zshrc'
+        zshrc.write_text('old zshrc')
+        self.instance.configs()
+        self.assertEqual(zshrc.resolve(), self.repo / 'zsh/.zshrc')
+        self.assertEqual((self.instance.backups / '.zshrc').read_text(), 'old zshrc')
+
+    def test_bashrc_blocks_are_added_once(self):
+        rc = self.home / '.bashrc'
+        rc.write_text('# mine\n')
+        self.instance.bashrc()
+        content = rc.read_text()
+        self.assertTrue(content.startswith('# mine\n'))
+        for name in ('.local/bin', 'gh-completion.bash', 'zellij-completion.bash', 'editor-aliases.sh'):
+            self.assertIn(name, content)
+        self.assertEqual((self.instance.backups / '.bashrc').read_text(), '# mine\n')
+        second = setup.Setup(SimpleNamespace())
+        second.bashrc()
+        self.assertEqual(rc.read_text(), content)
+        self.assertFalse(second.backups.exists())
+
     def test_external_parent_symlink_is_untouched(self):
         other = Path(self.temp.name) / 'external'
         other.mkdir()
@@ -178,6 +199,7 @@ class AgentInstallTests(unittest.TestCase):
                             patch.object(setup.Setup, 'claude') as claude, \
                             patch.object(setup.Setup, 'stow'), \
                             patch.object(setup.Setup, 'configs'), \
+                            patch.object(setup.Setup, 'zsh') as zsh, \
                             patch.object(setup, 'nvim_version', return_value=(0, 12)), \
                             patch.object(setup, 'run') as run, \
                             patch.object(setup, 'fetch') as fetch:
@@ -191,6 +213,7 @@ class AgentInstallTests(unittest.TestCase):
                         self.assertEqual(len(tree_sitter_calls), int(install))
                         self.assertEqual(len(ripgrep_calls), int(not configs_only and not dry_run))
                         self.assertEqual(claude.call_count, int(install))
+                        self.assertEqual(zsh.call_count, int(not configs_only and not dry_run))
                         basedpyright_calls = [call for call in run.call_args_list
                                               if call.args[:3] == ('uv', 'tool', 'install')]
                         self.assertEqual(len(basedpyright_calls), int(install))
@@ -231,6 +254,7 @@ class AgentInstallTests(unittest.TestCase):
                 patch.object(setup.Setup, 'release') as release, \
                 patch.object(setup.Setup, 'claude'), \
                 patch.object(setup.Setup, 'stow'), \
+                patch.object(setup.Setup, 'zsh'), \
                 patch.object(setup.Setup, 'configs'):
             setup.Setup(args).main()
             return [c for c in release.call_args_list if c.args[0] == 'nvim'], nvim_lua
@@ -307,3 +331,47 @@ class AgentInstallTests(unittest.TestCase):
                 patch.object(setup, 'run', side_effect=subprocess.CalledProcessError(1, 'bash')):
             with self.assertRaises(subprocess.CalledProcessError):
                 setup.Setup(SimpleNamespace()).claude()
+
+
+class ZshTests(unittest.TestCase):
+    def zsh(self, home, update=False):
+        with patch.object(Path, 'home', return_value=home), \
+                patch.object(setup, 'fetch') as fetch, \
+                patch.object(setup, 'run') as run, \
+                patch.object(setup.Setup, 'login_shell') as login_shell:
+            setup.Setup(SimpleNamespace(update=update)).zsh()
+        return fetch, [tuple(str(a) for a in call.args) for call in run.call_args_list], login_shell
+
+    def test_install_then_repeat_then_update(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            omz = home / '.oh-my-zsh'
+            theme = omz / 'custom/themes/powerlevel10k'
+            fetch, calls, login_shell = self.zsh(home)
+            fetch.assert_called_once()
+            self.assertEqual(calls[0][-2:], ('--unattended', '--keep-zshrc'))
+            self.assertEqual(calls[1], ('git', 'clone', '--depth=1',
+                                        'https://github.com/romkatv/powerlevel10k.git', str(theme)))
+            login_shell.assert_called_once()
+            theme.mkdir(parents=True)
+            (omz / 'oh-my-zsh.sh').touch()
+            fetch, calls, _ = self.zsh(home)
+            fetch.assert_not_called()
+            self.assertEqual(calls, [])
+            _, calls, login_shell = self.zsh(home, update=True)
+            self.assertEqual(calls, [('git', '-C', str(path), 'pull', '--ff-only') for path in (omz, theme)])
+            login_shell.assert_not_called()
+
+    def test_login_shell(self):
+        for shell, tty, error, expected in (('/usr/bin/zsh', True, None, 0), ('/bin/bash', False, None, 0),
+                                            ('/bin/bash', True, None, 1),
+                                            ('/bin/bash', True, subprocess.CalledProcessError(1, 'chsh'), 1)):
+            with self.subTest(shell=shell, tty=tty, error=error), \
+                    patch.object(setup.pwd, 'getpwuid', return_value=SimpleNamespace(pw_shell=shell)), \
+                    patch.object(setup.shutil, 'which', return_value='/usr/bin/zsh'), \
+                    patch.object(setup.sys, 'stdin', SimpleNamespace(isatty=lambda: tty)), \
+                    patch.object(setup, 'run', side_effect=error) as run:
+                setup.Setup(SimpleNamespace()).login_shell()
+                self.assertEqual(run.call_count, expected)
+                if expected:
+                    run.assert_called_with('chsh', '-s', '/usr/bin/zsh')

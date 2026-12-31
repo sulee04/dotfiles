@@ -17,6 +17,7 @@ import urllib.request
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGES = ('vim', 'zellij', 'codex', 'yazi', 'lazygit', 'shell', 'zsh')
+GIT_IDENTITY = {'user.name': 'Seunguk Lee', 'user.email': 'sulee04@kaist.ac.kr'}
 NON_STOW = {
     'codex': frozenset({'config.toml', 'THEME.md'}),
     'yazi': frozenset({'README.md'}),
@@ -341,6 +342,14 @@ class Setup:
         with rc.open('a') as stream:
             stream.write(content[len(original):])
 
+    def git_identity(self):
+        """Set the global Git author, keeping any value this machine already has."""
+        for key, value in GIT_IDENTITY.items():
+            current = subprocess.run(['git', 'config', '--global', '--get', key], capture_output=True)
+            if current.returncode == 1:  # 1 means unset; other failures should not trigger a write.
+                run('git', 'config', '--global', key, value)
+                print(f'Set Git {key} to {value}', flush=True)
+
     def zsh(self):
         """Install Oh My Zsh and Powerlevel10k, then make Zsh the login shell."""
         omz = self.home / '.oh-my-zsh'
@@ -387,6 +396,7 @@ class Setup:
             print('Would back up config conflicts, Stow: ' + ', '.join(PACKAGES))
             print('Would merge shared Codex settings into ~/.codex/config.toml while preserving local state.')
             print('Would enable gh and zellij completions in Bash and Zsh.')
+            print('Would set the global Git user.name and user.email if unset.')
             print('Would install Oh My Zsh and Powerlevel10k, and make Zsh the login shell (unless --configs-only).')
             print('Would enable nvim-server and yazi-nvim shell aliases.')
             print('Would restore locked Neovim plugins' if not self.args.skip_plugins else 'Plugin restore skipped')
@@ -438,6 +448,7 @@ class Setup:
                 self.stow()
         self.configs()
         self.bashrc()
+        self.git_identity()
         if not self.args.configs_only:
             self.zsh()
         if not self.args.skip_plugins:

@@ -200,6 +200,7 @@ class AgentInstallTests(unittest.TestCase):
                             patch.object(setup.Setup, 'stow'), \
                             patch.object(setup.Setup, 'configs'), \
                             patch.object(setup.Setup, 'zsh') as zsh, \
+                            patch.object(setup.Setup, 'git_identity'), \
                             patch.object(setup, 'nvim_version', return_value=(0, 12)), \
                             patch.object(setup, 'run') as run, \
                             patch.object(setup, 'fetch') as fetch:
@@ -255,6 +256,7 @@ class AgentInstallTests(unittest.TestCase):
                 patch.object(setup.Setup, 'claude'), \
                 patch.object(setup.Setup, 'stow'), \
                 patch.object(setup.Setup, 'zsh'), \
+                patch.object(setup.Setup, 'git_identity'), \
                 patch.object(setup.Setup, 'configs'):
             setup.Setup(args).main()
             return [c for c in release.call_args_list if c.args[0] == 'nvim'], nvim_lua
@@ -375,3 +377,18 @@ class ZshTests(unittest.TestCase):
                 self.assertEqual(run.call_count, expected)
                 if expected:
                     run.assert_called_with('chsh', '-s', '/usr/bin/zsh')
+
+
+class GitIdentityTests(unittest.TestCase):
+    def test_only_missing_values_are_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / 'gitconfig'
+            config.write_text('[user]\n\temail = other@example.com\n')
+            with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(config)}):
+                setup.Setup(SimpleNamespace()).git_identity()
+                content = config.read_text()
+                self.assertIn(f"name = {setup.GIT_IDENTITY['user.name']}", content)
+                self.assertIn('email = other@example.com', content)
+                self.assertNotIn(setup.GIT_IDENTITY['user.email'], content)
+                setup.Setup(SimpleNamespace()).git_identity()
+                self.assertEqual(config.read_text(), content)

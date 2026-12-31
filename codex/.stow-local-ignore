@@ -1,2 +1,4 @@
 (^|/)\.git($|/)
 \.stow-local-ignore$
+^/config\.toml$
+^/THEME\.md$

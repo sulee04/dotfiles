@@ -50,7 +50,7 @@ Plugins remain pinned to the lockfile. To deliberately upgrade plugins, run `:La
 | `vim` | `.config/nvim/` (Neovim, rather than traditional Vim) |
 | `yazi` | `.config/yazi/yazi.toml`, `.local/bin/nvim-yazi-editor` |
 | `zellij` | `.config/zellij/config.kdl` |
-| `codex` | `.codex/config.toml` |
+| `codex` | `.codex/themes/nord-muted.tmTheme` (Stow); `.codex/config.toml` (merged from `codex/config.toml` to keep local `[projects.*]` and `[hooks.state.*]` out of Git) |
 | `lazygit` | `.config/lazygit/config.yml` |
 | `shell` | `.config/shell/gh-completion.{bash,zsh}`, `.config/shell/zellij-completion.{bash,zsh}`, `.config/shell/editor-aliases.sh` |
 

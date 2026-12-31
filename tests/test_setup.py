@@ -68,13 +68,66 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue((target / 'yazi.toml').is_file())
 
     def test_failure_restores_original_config(self):
-        config = self.home / '.codex/config.toml'
-        config.parent.mkdir()
+        config = self.home / '.codex/themes/nord-muted.tmTheme'
+        config.parent.mkdir(parents=True)
         config.write_text('original')
         with patch.object(setup, 'run', side_effect=subprocess.CalledProcessError(1, 'stow')):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.instance.configs()
         self.assertEqual(config.read_text(), 'original')
+
+    def test_codex_config_merges_and_preserves_local_state(self):
+        config = self.home / '.codex/config.toml'
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            'model = "old-model"\n\n'
+            '[projects."/home/user/private-repo"]\n'
+            'trust_level = "trusted"\n\n'
+            '[tui]\n'
+            'theme = "other"\n'
+            'screen_reader_detection_done = true\n\n'
+            '[hooks.state."/home/user/private-repo/.codex/hooks.json:post_tool_use:0:0"]\n'
+            'enabled = true\n'
+        )
+        self.instance.configs()
+        self.assertFalse(config.is_symlink())
+        merged = config.read_text()
+        self.assertIn('model = "gpt-6.2-sol"', merged)
+        self.assertIn('[projects."/home/user/private-repo"]', merged)
+        self.assertIn('screen_reader_detection_done = true', merged)
+        self.assertIn('theme = "nord-muted"', merged)
+        self.assertIn('[hooks.state."/home/user/private-repo/.codex/hooks.json:post_tool_use:0:0"]', merged)
+        self.assertIn('max_concurrent_threads_per_session = 64', merged)
+        self.assertTrue((self.instance.backups / '.codex/config.toml').exists())
+        try:
+            import tomllib
+        except ImportError:
+            tomllib = None
+        if tomllib is not None:
+            parsed = tomllib.loads(merged)
+            self.assertEqual(parsed['model'], 'gpt-6.2-sol')
+            self.assertEqual(parsed['tui']['theme'], 'nord-muted')
+            self.assertTrue(parsed['tui']['screen_reader_detection_done'])
+            self.assertEqual(parsed['projects']['/home/user/private-repo']['trust_level'], 'trusted')
+        # Second run is idempotent and does not create new backups.
+        second = setup.Setup(SimpleNamespace())
+        second.configs()
+        self.assertEqual(config.read_text(), merged)
+        self.assertFalse(second.backups.exists())
+
+    def test_codex_config_migrates_repo_symlink(self):
+        old_target = self.repo / 'codex/legacy.toml'
+        old_target.write_text('[projects."/tmp/demo"]\ntrust_level = "trusted"\n')
+        config = self.home / '.codex/config.toml'
+        config.parent.mkdir(parents=True)
+        config.symlink_to(old_target)
+        self.instance.configs()
+        self.assertFalse(config.is_symlink())
+        merged = config.read_text()
+        self.assertIn('model = "gpt-6.2-sol"', merged)
+        self.assertIn('[projects."/tmp/demo"]', merged)
+        self.assertFalse((self.home / 'config.toml').exists())
+        self.assertFalse((self.home / 'THEME.md').exists())
 
     def test_external_parent_symlink_is_untouched(self):
         other = Path(self.temp.name) / 'external'

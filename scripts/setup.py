@@ -16,9 +16,89 @@ import urllib.request
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGES = ('vim', 'zellij', 'codex', 'yazi', 'lazygit', 'shell')
+CODEX_NON_STOW = frozenset({'config.toml', 'THEME.md'})
 # The pinned nvim-treesitter main branch requires Neovim 0.12 or later.
 NVIM_MIN = (0, 12)
 TREESITTER_PARSERS = ('ocaml', 'ocaml_interface', 'python', 'rust', 'javascript', 'html', 'css')
+_TOML_SECTION_RE = re.compile(r'^\s*(\[[^\]]+\])\s*(?:#.*)?$')
+_TOML_KEY_RE = re.compile(r'^\s*("(?:[^"\\]|\\.)*"|\'[^\']*\'|[A-Za-z0-9_.-]+)\s*=')
+
+
+def _parse_toml_sections(text):
+    """Split a TOML document into an ordered list of [header, lines] sections."""
+    sections = []
+    current_header = None
+    current_lines = []
+    for line in text.splitlines():
+        match = _TOML_SECTION_RE.match(line)
+        if match:
+            if current_header is not None or current_lines:
+                sections.append([current_header, current_lines])
+            current_header = match.group(1)
+            current_lines = []
+        else:
+            current_lines.append(line)
+    if current_header is not None or current_lines:
+        sections.append([current_header, current_lines])
+    return sections
+
+
+def merge_toml(existing_text, template_text):
+    """Merge shared keys/sections from template_text into existing_text.
+
+    Preserves machine-local sections (e.g. [projects.*], [hooks.state.*]) and
+    unrelated keys in shared sections while upserting keys from template_text.
+    """
+    existing = _parse_toml_sections(existing_text)
+    template = _parse_toml_sections(template_text)
+    if not existing:
+        return template_text if template_text.endswith('\n') else template_text + '\n'
+
+    by_header = {header: lines for header, lines in existing}
+    for header, tmpl_lines in template:
+        entries = []
+        for line in tmpl_lines:
+            match = _TOML_KEY_RE.match(line)
+            if match:
+                entries.append((match.group(1), line))
+        if not entries:
+            continue
+        if header in by_header:
+            lines = by_header[header]
+            for key, raw_line in entries:
+                replaced = False
+                for idx, line in enumerate(lines):
+                    match = _TOML_KEY_RE.match(line)
+                    if match and match.group(1) == key:
+                        lines[idx] = raw_line
+                        replaced = True
+                        break
+                if not replaced:
+                    insert_at = len(lines)
+                    while insert_at > 0 and not lines[insert_at - 1].strip():
+                        insert_at -= 1
+                    lines.insert(insert_at, raw_line)
+        else:
+            new_lines = [raw_line for _, raw_line in entries]
+            if header is None:
+                existing.insert(0, [None, new_lines])
+            else:
+                existing.append([header, new_lines])
+            by_header[header] = new_lines
+
+    out = []
+    for idx, (header, lines) in enumerate(existing):
+        trimmed = list(lines)
+        while trimmed and not trimmed[0].strip():
+            trimmed.pop(0)
+        while trimmed and not trimmed[-1].strip():
+            trimmed.pop()
+        if idx > 0 and out and out[-1] != '':
+            out.append('')
+        if header is not None:
+            out.append(header)
+        out.extend(trimmed)
+    return '\n'.join(out) + '\n'
 
 
 def run(*args, cwd=None):
@@ -177,6 +257,8 @@ class Setup:
                 for source in list(root.rglob('*')):
                     if '.git' in source.relative_to(root).parts or source.name == '.stow-local-ignore':
                         continue
+                    if package == 'codex' and source.relative_to(root).as_posix() in CODEX_NON_STOW:
+                        continue
                     if source.is_dir() and not source.is_symlink():
                         continue
                     target = self.home / source.relative_to(root)
@@ -204,6 +286,30 @@ class Setup:
                 original.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(backup), str(original))
             raise
+        self.sync_codex_config()
+
+    def sync_codex_config(self):
+        template_path = REPO / 'codex/config.toml'
+        if not template_path.exists():
+            return
+        template = template_path.read_text()
+        target = self.home / '.codex/config.toml'
+        was_symlink = target.is_symlink()
+        existing = target.read_text() if target.exists() else ''
+        merged = merge_toml(existing, template)
+        if not was_symlink and target.exists() and merged == existing:
+            return
+        if was_symlink:
+            if target.exists() and target.resolve().is_relative_to(REPO):
+                target.unlink()
+            else:
+                self.backup(target)
+        elif target.exists():
+            backup = self.backups / target.relative_to(self.home)
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target, backup)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(merged)
 
     def main(self):
         if platform.system() != 'Linux':
@@ -216,6 +322,7 @@ class Setup:
             print('Would install stable Neovim, Yazi + ya, Zellij, Lazygit, GitHub CLI (gh), ripgrep (rg), Codex, Claude Code, Tree-sitter CLI, GNU Stow (unless --configs-only).')
             print('Would install Ruff and BasedPyright for Python support (unless --configs-only).')
             print('Would back up config conflicts, Stow: ' + ', '.join(PACKAGES))
+            print('Would merge shared Codex settings into ~/.codex/config.toml while preserving local state.')
             print('Would enable gh and zellij completions in Bash and existing Zsh startup files.')
             print('Would enable nvim-server and yazi-nvim shell aliases.')
             print('Would restore locked Neovim plugins' if not self.args.skip_plugins else 'Plugin restore skipped')

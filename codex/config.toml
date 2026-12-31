@@ -1,0 +1,18 @@
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+service_tier = "default"
+
+[tui]
+theme = "nord-muted"
+status_line = ["model-with-reasoning", "context-used", "weekly-limit", "thread-name"]
+status_line_use_colors = true
+terminal_title = ["activity", "thread-name"]
+
+[plugins."visualize@openai-bundled"]
+enabled = true
+
+[agents]
+max_concurrent_threads_per_session = 64
+
+[notice]
+hide_rate_limit_model_nudge = true

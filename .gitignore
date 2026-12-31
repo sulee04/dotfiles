@@ -3,6 +3,7 @@
 **/*.sqlite*
 **/history.jsonl
 **/sessions/
+**/nvim.log
 **/*.swp
 **/*.swo
 **/*~
